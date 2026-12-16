@@ -2,10 +2,8 @@
 
 I study Computer Engineering at Can Tho University and expect to graduate in 2027. I’m looking for an **ASIC Design Verification internship**.
 
-### [APB–SPI subsystem](https://github.com/khaminhtruong/apb-spi-subsystem)
+I use **SystemVerilog, UVM and SVA** to turn specifications into test plans, check protocol behavior and trace failures in simulation. My coursework and thesis also cover RTL design, synthesis, static timing analysis and physical design.
 
-For my team’s graduation thesis, I work on SystemVerilog and UVM verification across an AHB-Lite to APB bridge and an SPI peripheral.
+### For recruiters
 
-**Would the testbench catch a real bug?** I deliberately change RTL behavior, check how the scoreboard responds to incorrect predictions and vary SVA timing windows to look for missed violations and false alarms.
-
-[Read the verification notes](https://github.com/khaminhtruong/apb-spi-subsystem#verification-notes) · [LinkedIn](https://www.linkedin.com/in/kha-minh-truong-90bb39289/)
+My project portfolio is private. [Contact me on LinkedIn](https://www.linkedin.com/in/kha-minh-truong-90bb39289/) to request a technical walkthrough or a code sample.
