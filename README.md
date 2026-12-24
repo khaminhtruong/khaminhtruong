@@ -10,7 +10,8 @@ For my team’s graduation thesis, we built a dual-clock **AHB-Lite to APB subsy
 
 | Engineering question | What I checked |
 | --- | --- |
-| How did I check hold timing after CTS? | I reviewed the SPI output delay constraints and checked the post-route reports in Innovus to confirm that optimization cleared the violations. |
+| How did I check hold timing after CTS? | I traced the violations to the SPI output paths, reviewed their output delay constraints and confirmed that post-CTS hold optimization cleared them. |
+| Why check timing again after routing? | New hold and maximum transition violations appeared once the nets were routed. I verified in Innovus that post-route optimization fixed both. |
 | Which timing checks actually ran? | I compared the timing summary with the analysis coverage report in Tempus to separate passing checks from untested ones. |
 | Why did cell area increase? | I compared power, performance and area (PPA) reports across stages and traced the increase to clock buffers and timing fixes. |
 
