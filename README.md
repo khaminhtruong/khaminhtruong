@@ -1,10 +1,9 @@
 # Kha Minh Truong
 
-**ASIC Physical Design · Static Timing Analysis · Design Verification**
+I'm a final-year Computer Engineering student at Can Tho University, Vietnam.
 
-I'm a final-year Computer Engineering student at Can Tho University, Vietnam. I work on digital subsystems, from testing a serial interface to tracking a timing violation through placement and routing.
-
-I'm looking for a full-time Physical Design internship in Ho Chi Minh City starting in January 2027. [Connect on LinkedIn](https://www.linkedin.com/in/kha-minh-truong-90bb39289/)
+- **Design verification** — I build SystemVerilog and UVM testbenches for AMBA, SPI and UART interfaces.
+- **Physical design** — I use Tcl to run place and route in Innovus and analyze post-route setup and hold slack in Tempus.
 
 ## Selected projects
 
