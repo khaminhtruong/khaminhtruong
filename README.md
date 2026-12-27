@@ -1,54 +1,51 @@
 # Kha Minh Truong
 
-I’m a final-year Computer Engineering student at Can Tho University, Vietnam. I’m looking for an **ASIC Physical Design internship** and can start full-time in January 2027.
+**ASIC Physical Design · Static Timing Analysis · Design Verification**
 
-I like working on the boundary between implementation and verification. When a timing report looks clean, my next question is which paths the tool actually checked.
+I'm a final-year Computer Engineering student at Can Tho University, Vietnam. I work on digital subsystems, from testing a serial interface to tracking a timing violation through placement and routing.
 
-[LinkedIn](https://www.linkedin.com/in/kha-minh-truong-90bb39289/)
+I'm looking for a full-time Physical Design internship in Ho Chi Minh City starting in January 2027. [Connect on LinkedIn](https://www.linkedin.com/in/kha-minh-truong-90bb39289/)
 
-## Physical design and timing
+## Selected projects
 
-### APB–SPI subsystem · 45 nm · Team of three
+### [01 · APB–SPI subsystem from RTL to GDSII](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-SPI.md)
 
-Our dual-clock subsystem lets an AHB-Lite host configure an SPI master over APB. My main responsibility was physical implementation and static timing analysis. I synthesized the design in Genus and wrote Tcl scripts on Linux to run the Innovus flow from floorplanning and power planning through placement, clock tree synthesis and routing.
+**GPDK 45 nm · Team of three · Sep – Dec 2026**
 
-After CTS, I traced hold violations to the SPI outputs and reviewed the output delay constraints. Hold passed after optimization, then a violation appeared after routing. I compared the Innovus reports before and after the final optimization.
+Our design connects an AHB-Lite host to an SPI master across two clock domains. I handled physical implementation and STA, wrote Tcl scripts for Innovus and checked timing again in Tempus with extracted parasitics.
 
-| Innovus stage | Worst setup slack | Worst hold slack |
-| :--- | ---: | ---: |
-| After routing | +614 ps | −4 ps |
-| After post-route optimization | +613 ps | +2 ps |
+| Post-route result | Before optimization | After optimization |
+| --- | ---: | ---: |
+| Worst setup slack | +614 ps | +613 ps |
+| Worst hold slack | −4 ps | +2 ps |
+| Chip-select hold slack | −4 ps | +16 ps |
 
-Worst hold slack improved by 6 ps while worst setup slack decreased by 1 ps. I checked the routed design again in Tempus using extracted parasitics. The tightest hold path ran between the two stages of the acknowledgment synchronizer.
+The chip-select path gained 20 ps, but the worst hold slack improved by only 6 ps. The new limiting path was inside the acknowledgment synchronizer.
 
-**What the summary missed.** Tempus reported no violations among the checks it evaluated. Its coverage report also listed 415 untested checks, including 358 pulse-width checks. I kept these separate from the passing checks when reporting the results.
+[Architecture, timing paths, PPA and gate-level results →](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-SPI.md)
 
-**Gate-level verification.** All 19 system tests passed with both minimum and maximum SDF delays. I compared the waveforms for a status read to verify that the data arrived at different times but returned the same value.
+### [02 · APB–UART integration and timing analysis](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-UART.md)
 
-### APB–UART subsystem · Individual project
+**Individual project · Jun – Sep 2026**
 
-I integrated a UART behind an AHB-to-APB bridge and tested register access, baud rate configuration, concurrent transfers and error recovery. All 12 RTL regression tests passed.
+I integrated a UART behind an AHB-to-APB bridge. All 12 RTL tests passed, and Conformal confirmed equivalence after synthesis. A separate timing check exposed a **47 ps hold violation** in the reset synchronizer at the fast corner.
 
-I reviewed clock domain crossings in HAL, synthesized the RTL in Genus and checked equivalence in Conformal. The netlist matched the RTL. In the best-case timing corner, Tempus still reported a hold violation of 47 ps between the two flip-flops of the APB reset synchronizer.
+[Two-corner timing analysis, reset path and power estimates →](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-UART.md)
 
-## Design verification
+### [03 · UART receiver verification](https://github.com/khaminhtruong/khaminhtruong/blob/main/UART-Verification.md)
 
-### UART receiver · Individual project at SiBridges
+**Individual project · SiBridges · May 2026**
 
-I built a SystemVerilog testbench with a driver, monitor, scoreboard, assertions and functional coverage. To test framing errors in two-stop-bit mode, I tried four cases.
+I built a SystemVerilog testbench and varied the two UART stop bits independently. A valid second stop bit could mask an error on the first and allow a corrupted byte into the receive buffer.
 
-| First stop bit | Second stop bit | Expected receiver behavior |
-| :---: | :---: | :--- |
-| Valid | Valid | Accept the byte |
-| Invalid | Valid | Flag a framing error and discard the byte |
-| Valid | Invalid | Flag a framing error and discard the byte |
-| Invalid | Invalid | Flag a framing error and discard the byte |
+[Testbench architecture, four test cases and failure analysis →](https://github.com/khaminhtruong/khaminhtruong/blob/main/UART-Verification.md)
 
-The second case exposed a bug. The receiver detected the bad first stop bit, but a valid second stop bit could still cause it to accept the byte. I documented the stimulus and compared the observed status flags with the specification.
+## Engineering tools
 
-## Tools I use
+| Area | What I use |
+| --- | --- |
+| ASIC implementation | Cadence Genus and Innovus, Tcl scripting on Linux |
+| Timing and design checks | Tempus, SDC constraints, SPEF parasitics, Conformal and Pegasus reports |
+| Verification | SystemVerilog, UVM, SVA, Xcelium, SimVision and IMC |
 
-- **Implementation and STA** — Cadence Genus, Innovus and Tempus, Tcl on Linux, SDC constraints and SPEF parasitics
-- **Verification** — SystemVerilog, UVM, SVA, Xcelium, SimVision and IMC
-
-The source code and EDA files are private. I’m happy to walk through the timing reports or explain how I reproduced the UART issue.
+The project pages contain my analysis of the design and verification results. Source files, process libraries and raw tool reports remain private.
