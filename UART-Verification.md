@@ -1,64 +1,58 @@
-[Portfolio](./README.md) / UART verification
+[All projects](./README.md) / UART controller
 
-# UART receiver verification in SystemVerilog
+# UART controller verification
 
-**May 2026 · SiBridges Basic Design Verification · Individual project**
+*Individual project · SiBridges Basic Design Verification · May 2026*
 
-I built a class-based testbench for a UART controller. The transmitter serializes bytes and the receiver reconstructs them, checks parity and framing, and tells the host when a byte is ready to read. I tested reset, enable and disable behavior, baud rate selection, parity, framing and concurrent transmit and receive traffic.
+The UART converts parallel bytes to serial frames on TX and reconstructs bytes on RX. Each frame has a start bit, eight data bits, optional parity and one or two stop bits. The host sets the baud rate and can enable TX and RX independently.
 
-**The most useful failure came from changing one bit.** In two-stop-bit mode, a frame with a bad first stop bit and a good second stop bit could still reach the receive buffer. A nominal loopback test would miss this case.
+I built a class-based SystemVerilog testbench to check data integrity, error reporting and the handshake between the receiver and the host. **I found a case where the receiver raised a framing error and still accepted the frame.**
 
-## Testbench architecture
+## Testbench
+
+The simulation script compiles the controller and testbench with Synopsys VCS.
 
 ```mermaid
-flowchart LR
-    G["Generator"] -->|"Transactions"| D["Driver"]
+flowchart TD
+    G["Generator"] -->|Mailbox| D["Driver"]
     D --> I["UART interface"]
     I <--> U["UART controller"]
     I --> M["Monitor"]
-    M --> S["Scoreboard"]
-    I --> C["Coverage and SVA"]
+    M -->|Mailbox| S["Scoreboard"]
+    I --> C["Assertions and functional coverage"]
 ```
 
-I used mailboxes between the generator and driver, and between the monitor and scoreboard. The scoreboard keeps transmit and receive data in separate queues. Assertions check the timing of status signals, including whether a frame error can cause a new data-valid indication.
+- **Stimulus.** I randomized payloads and varied the baud rate, parity and frame format. I also exercised reset, disabled channels, loopback and simultaneous TX/RX traffic. The serial driver could force either stop bit low independently.
+- **Checking.** The scoreboard tracked expected TX and RX bytes in separate queues. SystemVerilog assertions checked when `o_data_valid` could rise, how long it had to stay high and when `o_frame_err` could clear.
+- **Coverage.** I reviewed the crosses in Cadence IMC for baud rate, parity and frame format, and for frame mode, error flags and data valid.
 
-## Isolating the framing bug
+## Why the receiver accepted a bad frame
 
-I configured the receiver for two stop bits with parity disabled. A stop bit should sample high. I varied the two samples independently, using a valid frame as the control.
+A normal loopback sends two high stop bits. To test how RX handles a partial framing error, I disabled parity and varied the two samples independently. The table shows the **serial levels at the receiver**, with the first sample on the left.
 
-| First sample | Second sample | Expected behavior | Purpose |
+| First stop | Second stop | Expected action | Action from the RTL with an empty buffer |
 | :---: | :---: | --- | --- |
-| 1 | 1 | Accept the byte | Establish normal reception |
-| **0** | **1** | **Flag an error and discard the byte** | **Expose acceptance after an earlier error** |
-| 1 | 0 | Flag an error and discard the byte | Isolate the final sample |
-| 0 | 0 | Flag an error and discard the byte | Exercise both error conditions |
+| 1 | 1 | Accept | Accept |
+| **0** | **1** | **Reject** | **Accept and clear the error** |
+| 1 | 0 | Reject | Reject |
+| 0 | 0 | Reject | Reject |
 
-For malformed frames, the test attempts a read without waiting indefinitely for data valid. A receiver that correctly rejects the frame may never assert it.
+The test attempts a read after a malformed frame without waiting indefinitely for `o_data_valid`. A correct receiver can discard that frame without ever raising the signal.
 
-### What happened in the failing case
+### The failing sequence
 
-```mermaid
-sequenceDiagram
-    participant Driver
-    participant RX as Receiver
-    participant Host
-    Driver->>RX: First stop bit is low
-    RX->>RX: Detect framing error
-    Driver->>RX: Second stop bit is high
-    RX->>RX: Accept frame and clear error
-    RX-->>Host: Data valid rises if buffer was empty
-```
+1. The receiver samples the first stop bit low and raises `o_frame_err`.
+2. It samples the second stop bit high. In two-stop-bit mode, the buffer write decision depends only on this final sample.
+3. With space in the buffer, the receiver stores the byte, asserts `o_data_valid` and clears the error.
 
-I traced the problem to the decision to commit the byte. In two-stop-bit mode, the receiver checked the second sample without qualifying it against the first error. With an empty buffer, the final high sample could both clear the error and make the byte readable.
+This is why I checked both the error flag and the buffer write. A check for an error pulse alone would miss the invalid byte reaching the host.
 
-A check that looked only for a framing error pulse could therefore pass while the receiver still exposed a corrupted byte. I checked both the error indication and the absence of a new valid byte.
+## Checking the same case at subsystem level
 
-## Coverage and follow-up
-
-I reviewed functional coverage in Cadence IMC, including crosses for baud rate, parity and frame format, and for frame mode, error flags and data valid. The four directed cases above identify which stop bit was corrupted. The coverage crosses describe the receiver's response.
-
-**Proposed fix.** Retain the framing error until the end of the frame and allow a buffer write only if both samples are valid. I would rerun all four combinations, then send a valid frame immediately after each malformed one to check that the receiver recovers. A corrected RTL regression is outside the results reported here.
+The [APB–UART receiver](./APB-UART.md#following-a-framing-error-from-rx-to-the-host) retains the first error until the final sample. Its UVM test sends a malformed frame followed by a valid one and checks the bus response to each. Those results apply to the integrated design. The standalone testbench documents the original failure.
 
 ---
 
-[All projects](./README.md) · [UART integration and timing analysis](./APB-UART.md)
+[All projects](./README.md) · [APB–UART](./APB-UART.md) · [APB–SPI](./APB-SPI.md)
+
+For questions or source code requests, please contact me at [truongkhaminh2005@gmail.com](mailto:truongkhaminh2005@gmail.com).
