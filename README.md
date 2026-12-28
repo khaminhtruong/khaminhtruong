@@ -1,50 +1,51 @@
-# Kha Minh Truong
+# Hi, I'm Kha Minh Truong
 
-I'm a final-year Computer Engineering student at Can Tho University, Vietnam.
+I'm a final-year Computer Engineering student at Can Tho University, Vietnam. My focus is the digital ASIC design flow, especially **design verification (DV)**, **physical design (PD)** and **static timing analysis (STA)**.
 
-- **Design verification** — I build SystemVerilog and UVM testbenches for AMBA, SPI and UART interfaces.
-- **Physical design** — I use Tcl to run place and route in Innovus and analyze post-route setup and hold slack in Tempus.
+[UART verification](#uart-controller-verification) · [APB–UART](#apb-subsystem-with-a-uart) · [APB–SPI](#apb-subsystem-with-an-spi-master) · [Contact](#contact)
 
 ## Selected projects
 
-### [01 · APB–SPI subsystem from RTL to GDSII](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-SPI.md)
+### UART controller verification
 
-**GPDK 45 nm · Team of three · Sep – Dec 2026**
+*Individual project · SiBridges · May 2026*
 
-Our design connects an AHB-Lite host to an SPI master across two clock domains. I handled physical implementation and STA, wrote Tcl scripts for Innovus and checked timing again in Tempus with extracted parasitics.
+This UART transmits and receives 8-bit data with configurable parity, baud rate and stop bits. I built a class-based SystemVerilog testbench with a scoreboard and assertions, then reviewed functional coverage in Cadence IMC.
 
-| Post-route result | Before optimization | After optimization |
-| --- | ---: | ---: |
-| Worst setup slack | +614 ps | +613 ps |
-| Worst hold slack | −4 ps | +2 ps |
-| Chip-select hold slack | −4 ps | +16 ps |
+I tested all four stop-bit combinations and found a **framing bug**. When the first stop bit was low and the second was high, the receiver cleared the error and accepted the byte.
 
-The chip-select path gained 20 ps, but the worst hold slack improved by only 6 ps. The new limiting path was inside the acknowledgment synchronizer.
+[See the testbench and the four stop-bit cases →](https://github.com/khaminhtruong/khaminhtruong/blob/main/UART-Verification.md)
 
-[Architecture, timing paths, PPA and gate-level results →](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-SPI.md)
+### APB subsystem with a UART
 
-### [02 · APB–UART integration and timing analysis](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-UART.md)
+*Individual project · Jun – Sep 2026*
 
-**Individual project · Jun – Sep 2026**
+I integrated a UART behind a dual-clock AHB-to-APB bridge. In Xcelium, I used a UVM reference model and scoreboard to check what software reads after a serial error and whether the next valid byte gets through.
 
-I integrated a UART behind an AHB-to-APB bridge. All 12 RTL tests passed, and Conformal confirmed equivalence after synthesis. A separate timing check exposed a **47 ps hold violation** in the reset synchronizer at the fast corner.
+**All 12 RTL tests passed**, with 13,749 scoreboard matches and zero mismatches. In a December rerun after synthesis in Genus, I traced a **−47 ps hold violation** in Tempus to the APB reset synchronizer.
 
-[Two-corner timing analysis, reset path and power estimates →](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-UART.md)
+[See the error-recovery sequence and two-corner timing analysis →](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-UART.md)
 
-### [03 · UART receiver verification](https://github.com/khaminhtruong/khaminhtruong/blob/main/UART-Verification.md)
+### APB subsystem with an SPI master
 
-**Individual project · SiBridges · May 2026**
+*Team of three · Can Tho University · RTL to GDSII · GPDK 45 nm · Sep – Dec 2026*
 
-I built a SystemVerilog testbench and varied the two UART stop bits independently. A valid second stop bit could mask an error on the first and allow a corrupted byte into the receive buffer.
+Our design connects a 100 MHz AHB-Lite host to a 10 MHz APB interface. The SPI master supports all four SPI modes and transfers up to 16 words per frame. I synthesized the design in Genus, wrote Tcl scripts for place and route in Innovus and checked post-route timing in Tempus.
 
-[Testbench architecture, four test cases and failure analysis →](https://github.com/khaminhtruong/khaminhtruong/blob/main/UART-Verification.md)
+**Post-route optimization improved worst hold slack from −4 ps to +2 ps** in Innovus, with +613 ps of setup slack. The chip-select path itself gained 20 ps. The tightest hold path then ran through the bridge's acknowledgment synchronizer.
 
-## Engineering tools
+All 19 system tests passed at RTL and in both post-route SDF runs. One test filled a 16-entry FIFO, attempted a seventeenth write and checked that the original 16 words came back in order.
+
+[Explore the verification flow, timing paths and PPA analysis →](https://github.com/khaminhtruong/khaminhtruong/blob/main/APB-SPI.md)
+
+## Tools and methods
 
 | Area | What I use |
 | --- | --- |
-| ASIC implementation | Cadence Genus and Innovus, Tcl scripting on Linux |
-| Timing and design checks | Tempus, SDC constraints, SPEF parasitics, Conformal and Pegasus reports |
-| Verification | SystemVerilog, UVM, SVA, Xcelium, SimVision and IMC |
+| Verification | SystemVerilog, UVM, SVA, functional coverage, Xcelium, SimVision and IMC |
+| Physical implementation | Genus, Innovus, Tcl and Linux shell scripts |
+| Timing and design checks | Tempus, SDC, SPEF, Conformal, HAL and Pegasus |
 
-The project pages contain my analysis of the design and verification results. Source files, process libraries and raw tool reports remain private.
+## Contact
+
+If you'd like to discuss a project or request access to selected source files, please email me at [truongkhaminh2005@gmail.com](mailto:truongkhaminh2005@gmail.com).
