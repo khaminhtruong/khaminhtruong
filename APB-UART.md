@@ -1,14 +1,12 @@
-[Portfolio](./README.md) / APB–UART
+[All projects](./README.md) / APB–UART
 
-# APB–UART integration and timing analysis
+# APB subsystem with a UART
 
-**June – September 2026 · Individual project · RTL through post-synthesis STA**
+*Individual project · June – September 2026 · RTL verification, logic synthesis and STA*
 
-I built a memory-mapped UART subsystem so a processor could configure serial transfers and read data and error flags through a bus interface. My main question was whether the bus, clock crossing and UART agreed on the outcome of a transaction, including when the incoming frame was invalid.
+I integrated a UART with a 100 MHz AHB host through a 10 MHz APB interface. Software can set the baud rate and frame format, send a byte and read back received data and error flags. The bridge uses a request/acknowledgment handshake to carry each transfer across the clock domains.
 
-**Results** — 12/12 RTL tests passed. Conformal reported equivalent logic at 139 compare points. At the fast corner, the path between the two stages of the APB reset synchronizer missed its hold requirement by **47 ps**.
-
-## From a bus write to a serial transfer
+I wanted to check what the host would see if the UART rejected a frame. The [standalone UART test](./UART-Verification.md) had already exposed a case where an error pulse could hide an invalid buffer write.
 
 ```mermaid
 flowchart LR
@@ -18,18 +16,34 @@ flowchart LR
     U <-->|"Serial lines"| P["External peer"]
 ```
 
-The bridge uses synchronized request and acknowledgment signals to move transactions across two clock domains. I reviewed the clock crossings flagged by Cadence HAL and checked how reset was released in each domain.
+## Following a framing error from RX to the host
 
-In a standalone UART test, I could drive a serial frame and inspect the receiver directly. Here I also had to check how software would see that frame. For example, an error test starts at the serial input and ends with a bus read of the status register.
+I used SystemVerilog and UVM in Cadence Xcelium. A virtual sequence coordinated the AHB master and the UART driver. The reference model predicted register contents and bus responses from the serial samples. A scoreboard compared those predictions against the AHB and APB monitors and checked outgoing UART frames.
 
-## Verification results
+One sequence in `test_error_recovery` exercised both rejection and recovery.
 
-| Question | Test or tool | Result |
+| Step | Stimulus | What I checked |
 | --- | --- | --- |
-| Do register accesses and protocol responses behave as expected? | AHB protocol, configuration, read/write and status tests | 4/4 passed |
-| Do serial transfers work across modes and data patterns? | Baud rate, UART modes, concurrent traffic and corner data | 4/4 passed |
-| Can the subsystem recover after a state change or error? | Reset, enable, error recovery and combined scenarios | 4/4 passed |
-| Did synthesis preserve the logic? | Genus synthesis and Conformal equivalence checking | 139 compare points, 0 differences, 0 aborts |
+| 1 | Send `0xCD` with stop bits `0, 1` | RX remembers the first error through the second sample and suppresses the buffer write. |
+| 2 | Poll `STATUS` and read `RX_DATA` | The host sees the framing flag and the bridge returns its framing-error response on the data read. |
+| 3 | Send `0x34` with two valid stop bits | The next read returns `0x34` without a framing error. |
+
+The poll finishes on data valid **or** an error flag. Waiting for data valid alone would time out when the receiver correctly drops a frame. The same test also exercised a bad second stop bit, two bad stop bits, simultaneous parity and framing errors, and a short glitch on RX.
+
+## Regression and equivalence
+
+All **12 RTL tests passed** with zero scoreboard mismatches or UVM errors. The regression covered AHB protocol handling, register accesses, serial modes, reset, concurrent traffic and error recovery.
+
+| Scoreboard comparison | Matches |
+| --- | ---: |
+| AHB transactions | 6,844 |
+| APB transactions | 6,809 |
+| UART TX frames | 96 |
+| **Total** | **13,749** |
+
+The UART count covers transmitted frames. RX stimulus feeds the reference model, and its effects are checked on the bus. For example, the error-recovery test recorded 74 AHB and 72 APB matches without sending a TX frame.
+
+I reviewed clock-domain crossings reported by Cadence HAL, synthesized the design in Genus and checked equivalence in Conformal. The December 2026 rerun reported **139 equivalent compare points** in the final comparison, with zero differences or aborts. The timing and power figures below come from that rerun.
 
 ## Timing across process, voltage and temperature
 
@@ -58,7 +72,7 @@ I traced the worst reported path from the first reset synchronizer flip-flop to 
 | Required arrival | 147 ps |
 | **Hold slack** | **100 − 147 = −47 ps** |
 
-The data arrived too early for the modeled hold check. A longer PCLK period would not change this same-edge requirement. I would first confirm the constraints, then check the path again with a propagated clock and extracted routing delays. Any added delay between synchronizer stages would also need a review of the time available for metastability resolution.
+The first flip-flop launched data on the same clock edge used for the hold check. Increasing the PCLK period would leave that 47 ps shortfall unchanged. I would first confirm the constraints, then check the path again with a propagated clock and extracted routing delays. Any added delay between synchronizer stages would also need a review of the time available for metastability resolution.
 
 ## Area and power
 
@@ -73,10 +87,12 @@ Genus reported **688 cells** and **2,375.874 µm²** of cell area. This excludes
 
 The fast view estimated more power despite having the better setup margin. The two views change process, voltage and temperature together, so the table cannot isolate the effect of voltage alone. Both used a primary input activity setting of 0.5 and no simulation activity file.
 
-## Scope
+## Next check
 
-These figures come from the December rerun of the individual project. The flow stops at post-synthesis analysis. The hold result remains open. For a routed example, see how I investigated a different hold path in the [APB–SPI implementation](./APB-SPI.md).
+The fast-corner hold violation remains open at the synthesis stage. In the [APB–SPI project](./APB-SPI.md#how-the-critical-path-changed), I followed a different hold problem through clock tree synthesis, routing and optimization.
 
 ---
 
-[All projects](./README.md)
+[All projects](./README.md) · [UART controller](./UART-Verification.md) · [APB–SPI](./APB-SPI.md)
+
+For questions or source code requests, please contact me at [truongkhaminh2005@gmail.com](mailto:truongkhaminh2005@gmail.com).
