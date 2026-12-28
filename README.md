@@ -1,6 +1,6 @@
 # Hi, I'm Kha Minh Truong
 
-I'm a final-year Computer Engineering student at Can Tho University, Vietnam. My focus is the digital ASIC design flow, especially **design verification (DV)**, **physical design (PD)** and **static timing analysis (STA)**.
+I'm a final-year Computer Engineering student at Can Tho University, Vietnam, interested in the digital ASIC design flow and aiming to work in **Design Verification (DV)**, **Physical Design (PD)**, and **Static Timing Analysis (STA)**.
 
 [UART verification](#uart-controller-verification) · [APB–UART](#apb-subsystem-with-a-uart) · [APB–SPI](#apb-subsystem-with-an-spi-master) · [Contact](#contact)
 
