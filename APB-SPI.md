@@ -2,110 +2,250 @@
 
 # APB subsystem with an SPI master
 
-*Team of three · Can Tho University · September – December 2026 · Cadence GPDK 45 nm*
+*Can Tho University · Team of three · September–December 2026 · Cadence GPDK 45 nm*
 
-A processor on a 100 MHz AHB-Lite bus can configure the SPI master through a 10 MHz APB register interface, queue transmit data and read received words. The master supports four SPI modes, both bit orders, 8-, 16- and 32-bit words and bursts of up to 16 words per frame.
+Our design lets a processor queue a full SPI frame over AHB-Lite, start the transfer with one command and read the received words over the same bus. The bridge connects a 100 MHz host to a 10 MHz APB3 register bank. Two 16-entry FIFOs decouple the host from the serial transfer.
 
-**My role.** I handled synthesis, physical implementation and static timing analysis. I wrote Tcl scripts for the Innovus flow on Linux and inspected the layout and reports at each stage. I also contributed to verification planning, assertions and UVM sequences.
+I helped define the peripheral behavior, built reusable verification IP (VIP) and contributed to the UVM test plan, sequences and assertions. I handled synthesis, physical implementation and static timing analysis. I wrote Tcl scripts for Innovus, inspected the layout after each stage and compared the timing reports before and after optimization.
 
-| Final check | Result |
+[RTL](#1-rtl-architecture) · [Verification](#2-verification) · [Synthesis](#3-synthesis-and-equivalence) · [Physical design](#4-physical-design) · [STA](#5-post-route-timing) · [PPA](#6-power-performance-and-area) · [Layout and GLS](#7-layout-and-gate-level-checks)
+
+| Question | Result |
 | --- | --- |
-| Innovus after routing and optimization | +613 ps setup, +2 ps hold |
-| Tempus with extracted parasitics | +611 ps setup, +2 ps hold |
-| Xcelium with post-route SDF | 19/19 tests passed at MIN and 19/19 at MAX |
-| Pegasus physical verification | 562 DRC checks, zero reported violations, LVS matched |
+| Did the RTL pass the planned tests? | 22/22 block tests and 19/19 system tests passed. IMC recorded 525/525 system functional bins. |
+| Where was timing tightest? | After routing, chip select missed hold by 4 ps. After optimization, the first hold path in the report was inside the bridge, with 2 ps of margin. |
+| Did the routed design preserve behavior? | Both post-route equivalence checks passed. All 19 system tests passed with SDF MIN and again with SDF MAX. |
 
-## Architecture and verification
+## 1. RTL architecture
 
 ```mermaid
-flowchart LR
-    H["AHB-Lite host"] <-->|"100 MHz"| B["Dual-clock bridge"]
-    B <-->|"APB 10 MHz"| R["Control and status registers"]
-    R <-->|"Data and control"| S["SPI master"]
-    S <-->|"SPI"| D["External device"]
+flowchart TD
+    H["AHB-Lite host · 100 MHz"] <--> B["Dual-clock bridge"]
+    B <-->|APB3 · 10 MHz| R["Control and status registers"]
+    R -->|TXDATA| T["TX FIFO · 16 × 32"]
+    T --> S["SPI master"]
+    S --> F["RX FIFO · 16 × 32"]
+    F -->|RXDATA| R
+    S <-->|SCK, CS_n, MOSI, MISO| P["SPI peripheral"]
+    R -->|Interrupt| H
 ```
 
-Separate 16-entry TX and RX FIFOs let the host queue a full frame. A sticky error register records why a transfer failed, including writes to a full TX FIFO and reads from an empty RX FIFO. Software clears selected flags by writing ones to the corresponding bits.
+**Across the two clocks.** The bridge holds the request payload stable and toggles a request bit. Two flip-flops synchronize that toggle to PCLK. The APB side performs SETUP and ACCESS, captures the result and sends an acknowledgment toggle back through another synchronizer. The register bank ties `PREADY` high, but the AHB host still sees wait cycles while the request and acknowledgment cross domains.
 
-The SystemVerilog/UVM environment uses a reference model and scoreboard to compare bus transfers, SPI frames and interrupts. At RTL, the APB monitor also checks the internal bridge transactions. For gate-level simulation (GLS), we disabled that internal monitor and reused the system tests at the chip pins, including the I/O pads.
+**At the serial interface.** The master supports modes 0–3, MSB-first or LSB-first transfers, 8-, 16- and 32-bit words, internal loopback and 1–16 words per frame. Each half-period of SCK lasts `DIV + 1` PCLK cycles. For example, at 10 MHz PCLK and `DIV = 3`, the expected SCK period is 800 ns.
 
-### Testing the seventeenth write
+### What happens when software issues an invalid command?
 
-1. Fill the TX FIFO with 16 words, then attempt a seventeenth write. The write should return an error and set bit 14 of `ERR_DETAIL`.
-2. Start a 16-word loopback transfer and read all 16 words back to check that the rejected write did not displace queued data.
-3. Exercise pointer wraparound, read from the empty RX FIFO, clear the sticky flags and run another transfer with an external SPI peer.
+The 12-register interface checks the whole request before changing the transfer state.
 
-The FIFO test passed at RTL and in both gate-level runs. All three runs recorded 1,980 AHB matches and 54 SPI matches. The RTL scoreboard also recorded 1,980 internal APB matches, which explains the change from 4,014 matches at RTL to 2,034 in each GLS run.
+| Operation | Rule | Observable behavior |
+| --- | --- | --- |
+| Configure format or divider | SPI must be disabled and both FIFOs empty. | A locked write leaves the active configuration unchanged. |
+| Start an N-word frame | The core must be enabled and idle, with at least N TX words and N free RX slots. | The command is rejected if either FIFO cannot support the full frame. |
+| Write a full TX FIFO or read an empty RX FIFO | The access must leave queued data intact. | Bits 14 and 13 of `ERR_DETAIL` distinguish overflow from underflow. |
 
-| Regression | Passed | Scope |
-| --- | ---: | --- |
-| RTL blocks | 22/22 | Bridge, register bank, reset and SPI core |
-| RTL subsystem | 19/19 | Modes, word lengths, FIFO limits, interrupts, errors and concurrent accesses |
-| Routed netlist, SDF MIN | 19/19 | Minimum delays, zero reported timing violations |
-| Routed netlist, SDF MAX | 19/19 | Maximum delays, zero reported timing violations |
+The 15 sticky error bits cover access, configuration, command and FIFO errors. Software writes ones to clear selected bits. Completion, error, RX data available and TX space available share one interrupt output with separate mask bits.
 
-## Physical implementation
+## 2. Verification
 
-| Stage | What I did and checked |
-| --- | --- |
-| Synthesis | Synthesized the RTL in Genus with 10 ns HCLK and 100 ns PCLK constraints. Recorded cell count and area for comparison after routing. |
-| Floorplan and I/O | Imported the netlist into Innovus, set a 2,800 × 2,850 µm die with 400 µm core margins and checked pad placement. |
-| Power planning | Built VDD/VSS core rings and vertical Metal 6 stripes. Checked power connectivity and geometry. |
-| Placement | Placed standard cells and inspected the pre-CTS timing report. Worst setup slack was +4 ps. |
-| Clock tree synthesis | Set a 50 ps skew target for both clocks and checked setup and hold with the implemented clock trees. |
-| Routing and export | Routed signals, extracted parasitics and ran setup, design-rule and hold optimization. Exported the routed netlist, SPEF, SDF and GDSII for downstream checks. |
+### Reusing VIP from block tests to the subsystem
+
+I organized the SystemVerilog/UVM bus and serial agents around a transaction type, a monitor and a coverage collector. Active agents also use a sequencer and driver. At block level, I could control the APB response directly. At system level, I drove the AHB and SPI interfaces and observed the real register bank.
+
+| Test target | Stimulus and checks | RTL tests passed |
+| --- | --- | ---: |
+| AHB-to-APB bridge | AHB master and APB slave agents. Randomize wait states, data and slave errors. Check transfer ordering and responses. | 4/4 |
+| Register bank | APB master agent. Check access permissions, reset values, write-one-to-clear behavior and simultaneous errors. | 5/5 |
+| SPI master | SPI slave agent. Drive MISO and check MOSI, clock edges, word length, bit order and frame boundaries. | 12/12 |
+| Reset and synchronizers | Standalone SystemVerilog tests for reset and synchronization behavior. | 1/1 |
+| Integrated subsystem | AHB and SPI agents, passive APB observation, reset stimulus and interrupt monitoring. | 19/19 |
+
+The reference model predicts bus responses, serial transfers and interrupts. The scoreboard compares those predictions with monitor transactions. Assertions check cycle-level behavior, including stable configuration on rejected writes and interrupt generation from the masked sources.
+
+### A boundary test that checks data integrity
+
+In `test_fifo_boundary`, I checked whether a rejected write could corrupt data already in the FIFO.
+
+1. Write `0xA0` through `0xAF`, then attempt to write `0xFF` as a seventeenth word. Expect an error on the extra write.
+2. Start a 16-word loopback frame. Drain RX and compare the returned words with the original sequence.
+3. Run shorter bursts across the FIFO pointer wraparound. Read an empty RX FIFO, clear the sticky flags and complete a transfer with an external SPI peer.
+
+The test passed at RTL and in both gate-level runs. The [scoreboard breakdown](#7-layout-and-gate-level-checks) explains why the match counts differ.
+
+### Coverage review in Cadence IMC
+
+I ran the regression in Xcelium, merged coverage databases separately for each target and reviewed the results in IMC. Crosses included SPI mode × word length × bit order, CPHA × burst length and register × access direction × response.
+
+| Scope | Functional bins hit | FSM state and transition coverage | Toggle coverage | Code coverage |
+| --- | ---: | ---: | ---: | ---: |
+| Bridge | 260/260 | 100% | 98.48% | 98.96% |
+| Register bank | 344/344 | N/A | **88.42%** | 94.97% |
+| SPI master | 395/395 | 100% | 98.90% | 98.99% |
+| Subsystem | **525/525** | 100% | 97.14% | 97.74% |
+
+The subsystem count includes 388 subsystem bins and 137 VIP bins. IMC reported 100% assertion coverage with no assertion failures in the 19 system tests. The code and toggle columns use the IMC covered grade. Each row has its own coverage model.
+
+**Why the register bank missed its 90% toggle target.** Only 336 of 380 bits toggled. I traced nine constant-high bits to `PREADY` and the low byte of `word_mask`. Every legal word length includes that byte. The remaining 35 are fixed-zero positions in event, interrupt and status signals. I proposed exclusions for review and kept the measured 88.42% in the table.
+
+<details>
+<summary>How I ran the regression and reviewed coverage</summary>
+
+From the project's simulation directory, I used these commands with the Cadence environment configured.
+
+```sh
+./run_tb.csh -target dut -tc test_fifo_boundary
+./run_all.csh -target all
+./run_cov_merge.csh -target all
+./run_imc.csh -target dut
+```
+
+I checked each test summary for scoreboard mismatches, assertion failures and UVM errors before reviewing the merged coverage. At bridge level I injected APB wait states with the slave VIP. In the integrated design the register bank always responds immediately, so those cases belong to the bridge test plan.
+
+</details>
+
+## 3. Synthesis and equivalence
+
+I read the RTL, timing libraries and SDC into Genus, then ran generic synthesis, technology mapping and optimization. The core uses a 10 ns HCLK and a 100 ns PCLK. Setup uncertainty was 300 ps on HCLK and 500 ps on PCLK. Hold uncertainty was 50 ps on each.
+
+| Genus setup group | Worst slack | Total negative slack | Violating paths |
+| --- | ---: | ---: | ---: |
+| HCLK | +1,335.2 ps | 0 ps | 0 |
+| PCLK | +9,014.4 ps | 0 ps | 0 |
+
+The mapped core contained 1,382 sequential and 1,919 combinational cells. These figures describe the core before pad integration, clock tree insertion and routed parasitics.
+
+In Conformal, I checked the RTL against the intermediate mapped design hierarchically. All four modules passed, with 1,256 equivalent points at the top level. The flat comparison from the intermediate design to the final netlist matched 1,420 points, comprising 38 outputs and 1,382 flip-flops. The two counts reflect different comparison boundaries.
+
+## 4. Physical design
+
+I used a Tcl script for each stage and saved Innovus checkpoints so I could reopen the layout and inspect the report that first showed a problem.
+
+### Import and timing views
+
+I integrated the synthesized core with the I/O pads and loaded the chip netlist, LEF, SDC and multi-mode, multi-corner views. I checked the clocks and libraries with `checkDesign` and `check_timing`. The initial chip-level setup slack was +1,139 ps. This gave me a baseline before placement.
+
+### Floorplan and I/O
+
+I defined a 2,800 × 2,850 µm die with a 400 µm margin on each side. The pad ring contains 77 input pads, 38 output pads, four supply pads and four corner cells. I checked the pad arrangement and filled the gaps in the ring.
+
+The floorplan report listed 3,301 unplaced instances, exactly the synthesized core cell count. I used the placement report to check that this count fell to zero.
+
+### Power planning
+
+I built the VDD/VSS core ring with horizontal Metal 5 and vertical Metal 6 segments. Vertical Metal 6 stripes and Metal 1 followpins distribute power to the standard-cell rows. The power connectivity check reported no problems, and the power-grid DRC report listed no violations. These checks cover connectivity and geometry. IR drop was outside this run.
+
+### Placement
+
+After standard-cell placement, `checkPlace` reported zero unplaced instances. With ideal clocks, the worst setup slack was **+4 ps** across 4,126 paths, while the register-to-register group had +8,067 ps. The limiting path ran from `HADDR[0]` to the `HRDATA[6]` register. Reviewing only register-to-register paths would have missed the tightest input path.
+
+### Clock tree synthesis
+
+I used CCOpt to build both trees and set a 50 ps skew target. The late setup view showed different results for the two clocks.
+
+| Clock | Sinks | Earliest insertion | Latest insertion | Skew |
+| --- | ---: | ---: | ---: | ---: |
+| HCLK | 86 | 1,105 ps | 1,163 ps | **58 ps** |
+| PCLK | 1,296 | 951 ps | 966 ps | 15 ps |
+
+The smaller HCLK tree exceeded the target by 8 ps. I kept this as an open implementation issue. Skew measures the spread in clock arrivals, while a path's setup and hold checks also depend on launch and capture timing, data delay and constraints.
+
+### Routing and extraction
+
+I routed signals on Metal 2–5, extracted parasitics and checked timing again. Metal 2 and Metal 3 carried 193,993 µm of the 218,450 µm reported wire length, about 88.8%. I exported separate SPEF files for the maximum and minimum RC views.
+
+After routing, eight nets exceeded the maximum transition limit and one output failed hold. I ran post-route setup optimization, design-rule repair and then hold optimization. The worst transition exceeded the limit by 94 ps before optimization. The final report showed zero transition violations. I then checked setup and hold again.
+
+## 5. Post-route timing
 
 ### How the critical path changed
 
-After CTS, SCK, the interrupt output, MOSI and chip select all failed hold. SCK was worst at −1,073 ps. I reviewed the output delay constraints, checked the results of hold optimization, and repeated STA after routing. One output then missed its hold requirement by 4 ps.
-
-| Innovus stage | Worst setup slack | Worst hold slack | Failing hold paths |
+| Innovus checkpoint | Worst setup slack | Worst hold slack | Failing hold paths |
 | --- | ---: | ---: | ---: |
+| Before placement | +1,139 ps | — | — |
+| After placement, before CTS | +4 ps | — | — |
 | After CTS | +670 ps | −1,073 ps | 4 |
-| After hold optimization | +700 ps | +2 ps | 0 |
+| After post-CTS optimization | +700 ps | +2 ps | 0 |
 | After routing | +614 ps | −4 ps | 1 |
-| After post-route optimization | +613 ps | +2 ps | 0 |
+| After post-route optimization | **+613 ps** | **+2 ps** | **0** |
 
-**Why did a 20 ps gain improve worst hold slack by only 6 ps?** On the rising transition of `CS_n`, the required time stayed at 2.050 ns. The arrival time moved from 2.046 ns to 2.066 ns, taking that path from **−4 ps to +16 ps**.
+Dashes mark stages where I did not report hold. After CTS, all four failing endpoints were SPI outputs. SCK had the largest violation at −1,073 ps, followed by the interrupt output, MOSI and chip select.
 
-The acknowledgment synchronizer already had **+2 ps** of hold slack before optimization. Once chip select reached +16 ps, the synchronizer appeared first in the final hold report. Comparing the endpoints explains why the overall improvement stopped at 6 ps.
+### Why the chip-select path gained 20 ps while worst hold slack gained 6 ps
 
-### Post-route STA in Tempus
+I matched the rising transition at `CS_n` in the two Innovus reports. The minimum output delay constraint was −2 ns and the hold uncertainty was 50 ps. The required time stayed at 2,050 ps.
 
-I used the routed netlist and SPEF parasitics to inspect the critical paths. These are the core library conditions for the two analysis views.
+| Hold check | Before optimization | After optimization |
+| --- | ---: | ---: |
+| Chip-select arrival | 2,046 ps | 2,066 ps |
+| Chip-select slack | −4 ps | +16 ps |
+| Acknowledgment synchronizer slack | +2 ps | +2 ps |
+| Design minimum | −4 ps | +2 ps |
 
-| Check | Process, voltage, temperature | RC corner | Critical path | Slack |
-| --- | --- | --- | --- | ---: |
-| Setup | Slow, 0.9 V, 125 °C | RC max | AHB address input to read-data register | +611 ps |
-| Hold | Fast, 1.1 V, 0 °C | RC min | First to second stage of the acknowledgment synchronizer | +2 ps |
+The original output path gained 20 ps of delay. The synchronizer was already at +2 ps, so it became the first path in the final hold report. Checking the endpoint and transition explains the difference between the improvement on one path and the improvement across the design.
 
-For setup, required time was 10.671 ns and arrival was 10.060 ns. For hold, data arrived at 0.356 ns against a requirement of 0.354 ns, including 50 ps of hold uncertainty. The two tools agreed on the minimum hold slack. Their final setup values differed by 2 ps.
+### Tempus with extracted parasitics
 
-## Power, performance and area
+I loaded the routed netlist, SDC and corner-specific SPEF files. The table lists core library conditions.
 
-| Metric | After synthesis | After routing | Change |
+| Check | PVT and RC | Path | Required | Arrival | Slack |
+| --- | --- | --- | ---: | ---: | ---: |
+| Setup | Slow, 0.9 V, 125 °C, RC max | `HADDR[0]` to `HRDATA[16]` register | 10,671 ps | 10,060 ps | **+611 ps** |
+| Hold | Fast, 1.1 V, 0 °C, RC min | First to second acknowledgment synchronizer stage | 354 ps | 356 ps | **+2 ps** |
+
+Innovus and Tempus agreed on the smallest hold margin. Their setup results differed by 2 ps. On the hold path, both flip-flops use HCLK. The check between these two stages remains active even though the acknowledgment enters from another clock domain.
+
+**Checking the crossing constraints.** I applied a 10 ns maximum delay in both directions between HCLK and PCLK, with inter-clock hold exceptions. The first reported setup paths in the two crossing reports had +8.255 ns of slack toward APB and +8.209 ns toward AHB. A separate protocol check is still needed to establish that the sender keeps the data stable through the handshake.
+
+**Timing coverage.** Tempus evaluated 10,971 of 11,386 checks. None of those evaluated failed. Of the 415 untested checks, 358 were pulse-width checks, 47 hold, 2 setup and 8 recovery or removal. I would review the affected pins, clocks and exceptions before closing coverage. The +2 ps margin applies to the analyzed views.
+
+## 6. Power, performance and area
+
+I compared the same core hierarchy at synthesis and after routing, excluding the I/O ring.
+
+| Metric | Genus | Routed core | Change |
 | --- | ---: | ---: | ---: |
-| Core cell count | 3,301 | 4,095 | +794 |
-| Core cell area | 13,577.742 µm² | 14,996.016 µm² | +10.4% |
+| Cell count | 3,301 | 4,095 | +794 |
+| Cell area | 13,577.742 µm² | 14,996.016 µm² | +10.4% |
 
-The increase includes clock tree buffers and timing fixes. I compared the same core hierarchy at both stages to keep the I/O pad ring out of the area comparison. The 100 MHz and 10 MHz clocks were the design targets. I did not run a maximum-frequency sweep.
+The increase includes clock tree insertion and timing repairs. The final core density was only 0.378% after subtracting physical cells. With a large pad ring and a small digital core, die area alone would obscure changes in the logic. The 100 MHz and 10 MHz clocks were the design targets. I did not sweep for maximum frequency.
 
-### Why the power reports differ
-
-| Estimated power | Innovus | Tempus |
+| Post-route power estimate | Innovus | Tempus |
 | --- | ---: | ---: |
 | Internal | 88.80 µW | 95.18 µW |
 | Switching | 297.22 µW | 165.24 µW |
 | Leakage | 0.33 µW | 0.33 µW |
 | **Total** | **386.36 µW** | **260.75 µW** |
 
-Switching accounts for most of the gap. Innovus reports a separate 2.5 V I/O rail contributing about 142 µW, while the Tempus rail summary lists a single 0.9 V supply. Both estimates use assumed activity. A meaningful comparison would require matching supply coverage, loads and switching stimulus across tools. I therefore treated the two values as separate estimates.
+Switching accounts for most of the difference. Innovus lists a separate 2.5 V I/O rail contributing about 142 µW. The Tempus summary lists a single 0.9 V rail. Both runs used assumed activity. I would match the rail coverage, output loads and switching stimulus before using those figures to assess a power optimization.
 
-## What the timing summary leaves out
+## 7. Layout and gate-level checks
 
-Tempus evaluated **10,971 of 11,386 checks** and reported zero violations among those evaluated. The remaining 415 were 358 pulse-width checks, 47 hold checks, 2 setup checks and 8 recovery/removal checks. I would review their constraints and exceptions before claiming full timing coverage.
+The final Innovus reports showed zero unplaced instances, clean signal and power connectivity, and no reported geometry or antenna violations. I exported the routed netlist, the two SPEF files for STA and an SDF file with MIN and MAX delay views for simulation.
 
-In the late setup view, PCLK skew was 15 ps and HCLK skew was 58 ps. HCLK exceeded the 50 ps target by 8 ps even though the reported setup and hold paths met timing. The +2 ps hold margin applies only to the analyzed views. The academic flow did not cover crosstalk, IR drop or metal density.
+For GDSII stream-out, I merged the standard-cell and I/O pad layouts with the routed top level, then inspected the chip in Virtuoso. I used Pegasus to check the layout and Conformal to verify the logic after physical optimization.
+
+| Check | Result |
+| --- | --- |
+| Pegasus DRC | Zero violations across 562 rule checks. Metal density was outside this rule set. |
+| Pegasus LVS | Layout and schematic matched after reduction, with 46,818 devices, 119 pins and 16,843 nets. |
+| Conformal, pre- vs. post-route chip netlists | 1,420 equivalent points, zero differences. |
+| Conformal, RTL vs. routed core | 1,420 equivalent points, zero differences. |
+
+For gate-level simulation (GLS), I used the routed chip netlist with I/O pads and annotated SDF delays in Xcelium. I ran the same system tests with `-gls` for MAX and `-gls -sdf_min` for MIN. Both runs passed 19/19 tests with zero reported mismatches or timing violations.
+
+### Why the match count changed in the FIFO test
+
+| Run | AHB | APB | SPI | Total matches |
+| --- | ---: | ---: | ---: | ---: |
+| RTL | 1,980 | 1,980 | 54 | 4,014 |
+| GLS MIN | 1,980 | Disabled | 54 | 2,034 |
+| GLS MAX | 1,980 | Disabled | 54 | 2,034 |
+
+The internal APB monitor was disabled in GLS. The AHB and SPI counts stayed the same. The missing 1,980 APB checks explain the entire difference.
+
+In one `STATUS` read, both delay selections returned `0x0001_0008`. Measured from the rising HCLK edge to the change on HRDATA, the delay was 0.99 ns at MIN and 2.97 ns at MAX. This measurement describes that transaction. STA covers a wider set of constrained paths.
+
+The academic flow did not include crosstalk analysis or IR-drop analysis. HCLK skew and the untested timing checks remain the first items I would revisit.
 
 ---
 
